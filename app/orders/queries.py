@@ -38,13 +38,7 @@ async def get_order_with_items(conn: asyncpg.Connection, order_id: int):
 
 
 async def cancel_order_db(conn: asyncpg.Connection, order_id: int, user_id: str, is_admin: bool):
-    try:
-        await conn.execute(
-            "SELECT cancel_order($1, $2, $3)", order_id, user_id, is_admin
-        )
-        return True, None
-    except asyncpg.PostgresError as e:
-        return False, str(e)
+    await conn.execute("SELECT cancel_order($1, $2, $3)", order_id, user_id, is_admin)
 
 
 async def list_user_orders(conn: asyncpg.Connection, user_id: str):
@@ -101,15 +95,16 @@ async def update_fulfillment_status(conn: asyncpg.Connection, order_id: int, new
             """
             UPDATE shop_orders
             SET fulfillment_status = $2, status_change_actor_id = $3
-            WHERE id = $1
+            WHERE id = $1 AND status = 'Paid'
             RETURNING id, fulfillment_status, fulfillment_updated_at
             """,
             order_id, new_status, admin_id,
         )
-    except asyncpg.PostgresError as e:
-        # Trigger raised — invalid transition or missing actor id
-        return None, str(e)
+    except asyncpg.RaiseError:
+        return None, "Invalid fulfillment transition"
 
+    if updated is None:
+        return None, "Only Paid orders can be moved through fulfillment"
     return updated, None
 
 
@@ -128,11 +123,14 @@ async def confirm_receipt(conn: asyncpg.Connection, order_id: int, user_id: str)
     updated = await conn.fetchrow(
         """
         UPDATE shop_orders SET received_confirmed_at = NOW()
-        WHERE id = $1
+        WHERE id = $1 AND user_id = $2 AND fulfillment_status = 'Delivered'
+            AND received_confirmed_at IS NULL
         RETURNING id, received_confirmed_at
         """,
-        order_id,
+        order_id, user_id,
     )
+    if updated is None:
+        return None, "Receipt could not be confirmed in its current state"
     return updated, None
 
 

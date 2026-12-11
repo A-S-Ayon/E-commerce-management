@@ -33,7 +33,9 @@ async def list_products(conn: asyncpg.Connection, category_id: int | None = None
     )
 
 
-async def get_product(conn: asyncpg.Connection, product_id: int):
+async def get_product(
+    conn: asyncpg.Connection, product_id: int, *, include_inactive: bool = False
+):
     return await conn.fetchrow(
         """
         SELECT p.id, p.name, p.description, p.price, p.image_url,
@@ -42,9 +44,9 @@ async def get_product(conn: asyncpg.Connection, product_id: int):
         FROM shop_products p
         JOIN shop_categories c ON c.id = p.category_id
         LEFT JOIN shop_inventory i ON i.product_id = p.id
-        WHERE p.id = $1 AND p.is_active = TRUE
+        WHERE p.id = $1 AND (p.is_active OR $2::boolean)
         """,
-        product_id,
+        product_id, include_inactive,
     )
 
 

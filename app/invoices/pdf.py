@@ -1,4 +1,5 @@
 from io import BytesIO
+from xml.sax.saxutils import escape
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
 from reportlab.lib import colors
@@ -12,13 +13,13 @@ def generate_invoice_pdf(order: dict, items: list[dict], invoice_number: str) ->
     styles = getSampleStyleSheet()
     elements = []
 
-    elements.append(Paragraph(f"Invoice {invoice_number}", styles["Title"]))
+    elements.append(Paragraph(f"Invoice {escape(invoice_number)}", styles["Title"]))
     elements.append(Spacer(1, 6))
     elements.append(Paragraph(f"Order ID: {order['id']}", styles["Normal"]))
     elements.append(Paragraph(f"Date: {order['created_at'].strftime('%Y-%m-%d %H:%M')}", styles["Normal"]))
     elements.append(Paragraph(f"Status: {order['status']}", styles["Normal"]))
     if order.get("customer_name"):
-        elements.append(Paragraph(f"Customer: {order['customer_name']} ({order.get('customer_email', '')})", styles["Normal"]))
+        elements.append(Paragraph(f"Customer: {escape(order['customer_name'])} ({escape(order.get('customer_email') or '')})", styles["Normal"]))
     if order.get("estimated_delivery_min") and order.get("estimated_delivery_max"):
         elements.append(Paragraph(
             f"Estimated delivery: {order['estimated_delivery_min'].strftime('%b %d')} – {order['estimated_delivery_max'].strftime('%b %d, %Y')}",
@@ -29,17 +30,17 @@ def generate_invoice_pdf(order: dict, items: list[dict], invoice_number: str) ->
     # Shipping address block — snapshotted on the order at checkout time
     elements.append(Paragraph("Ship To", styles["Heading3"]))
     if order.get("recipient_name"):
-        elements.append(Paragraph(order["recipient_name"], styles["Normal"]))
+        elements.append(Paragraph(escape(order["recipient_name"]), styles["Normal"]))
         if order.get("phone"):
-            elements.append(Paragraph(order["phone"], styles["Normal"]))
-        elements.append(Paragraph(order["address_line1"], styles["Normal"]))
+            elements.append(Paragraph(escape(order["phone"]), styles["Normal"]))
+        elements.append(Paragraph(escape(order["address_line1"] or ""), styles["Normal"]))
         if order.get("address_line2"):
-            elements.append(Paragraph(order["address_line2"], styles["Normal"]))
+            elements.append(Paragraph(escape(order["address_line2"]), styles["Normal"]))
         city_line = ", ".join(
             filter(None, [order.get("city"), order.get("state"), order.get("postal_code")])
         )
-        elements.append(Paragraph(city_line, styles["Normal"]))
-        elements.append(Paragraph(order.get("country") or "", styles["Normal"]))
+        elements.append(Paragraph(escape(city_line), styles["Normal"]))
+        elements.append(Paragraph(escape(order.get("country") or ""), styles["Normal"]))
     else:
         elements.append(Paragraph("No address on file", styles["Normal"]))
     elements.append(Spacer(1, 16))

@@ -1,9 +1,10 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, FiniteFloat
+from uuid import UUID
 from datetime import datetime
 
 class CreditRequest(BaseModel):
-    user_id: str
-    amount: float
+    user_id: UUID
+    amount: FiniteFloat = Field(le=9_999_999_999.99)
 
 class WalletOut(BaseModel):
     id: int
