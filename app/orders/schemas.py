@@ -1,7 +1,8 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from datetime import datetime
 from datetime import date
 class OrderItemOut(BaseModel):
+    id: int
     product_id: int
     name: str
     quantity: int
@@ -25,7 +26,7 @@ class AdminOrderOut(BaseModel):
     created_at: datetime
 
 class CheckoutRequest(BaseModel):
-    address_id: int
+    address_id: int = Field(gt=0, le=2_147_483_647)
 
 class OrderOut(BaseModel):
     id: int

@@ -1,13 +1,18 @@
 import asyncpg
 
-async def get_or_create_cart(conn: asyncpg.Connection, user_id: str) -> int:
-    cart = await conn.fetchrow("SELECT id FROM shop_carts WHERE user_id = $1", user_id)
-    if cart:
-        return cart["id"]
-    cart = await conn.fetchrow(
-        "INSERT INTO shop_carts (user_id) VALUES ($1) RETURNING id", user_id
+async def get_cart_id(conn: asyncpg.Connection, user_id: str) -> int | None:
+    return await conn.fetchval("SELECT id FROM shop_carts WHERE user_id = $1", user_id)
+
+
+async def lock_or_create_cart(conn: asyncpg.Connection, user_id: str) -> int:
+    # Call inside the cart mutation's transaction, the same lock checkout uses.
+    await conn.execute(
+        "INSERT INTO shop_carts (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING",
+        user_id,
     )
-    return cart["id"]
+    return await conn.fetchval(
+        "SELECT id FROM shop_carts WHERE user_id = $1 FOR UPDATE", user_id,
+    )
 
 
 async def add_item(conn: asyncpg.Connection, cart_id: int, product_id: int, quantity: int):

@@ -4,21 +4,15 @@ async def list_categories(conn: asyncpg.Connection):
     return await conn.fetch("SELECT id, name FROM shop_categories ORDER BY name")
 
 
-async def list_products(conn: asyncpg.Connection, category_id: int | None = None):
-    if category_id is not None:
-        return await conn.fetch(
-            """
-            SELECT p.id, p.name, p.description, p.price, p.image_url,
-                   p.category_id, c.name AS category_name,
-                   COALESCE(i.quantity, 0) AS stock
-            FROM shop_products p
-            JOIN shop_categories c ON c.id = p.category_id
-            LEFT JOIN shop_inventory i ON i.product_id = p.id
-            WHERE p.is_active = TRUE AND p.category_id = $1
-            ORDER BY p.id
-            """,
-            category_id,
-        )
+async def list_products(
+    conn: asyncpg.Connection, category_id: int | None = None, *,
+    query: str | None = None, limit: int | None = None, offset: int = 0,
+):
+    # Match literal product names while retaining ILIKE's trigram index support.
+    pattern = None
+    if query:
+        escaped = query.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+        pattern = f"%{escaped}%"
     return await conn.fetch(
         """
         SELECT p.id, p.name, p.description, p.price, p.image_url,
@@ -27,9 +21,13 @@ async def list_products(conn: asyncpg.Connection, category_id: int | None = None
         FROM shop_products p
         JOIN shop_categories c ON c.id = p.category_id
         LEFT JOIN shop_inventory i ON i.product_id = p.id
-        WHERE p.is_active = TRUE
+        WHERE p.is_active
+          AND ($1::integer IS NULL OR p.category_id = $1)
+          AND ($2::text IS NULL OR p.name ILIKE $2 ESCAPE '!')
         ORDER BY p.id
-        """
+        LIMIT $3 OFFSET $4
+        """,
+        category_id, pattern, limit, offset,
     )
 
 

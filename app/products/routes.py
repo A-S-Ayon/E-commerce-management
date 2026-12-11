@@ -1,3 +1,5 @@
+from typing import Annotated
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.auth.dependencies import require_admin
@@ -68,10 +70,19 @@ async def get_categories():
 
 
 @router.get("", response_model=list[ProductOut])
-async def get_products(category_id: int | None = Query(default=None)):
-    pool = get_pool()
-    async with pool.acquire() as conn:
-        rows = await list_products(conn, category_id)
+async def get_products(
+    category_id: Annotated[int | None, Query(gt=0, le=2_147_483_647)] = None,
+    q: Annotated[str | None, Query(min_length=1, max_length=100)] = None,
+    limit: Annotated[int | None, Query(ge=1, le=100)] = None,
+    offset: Annotated[int | None, Query(ge=0, le=100_000)] = None,
+):
+    if q is not None and not q.strip():
+        raise HTTPException(422, "Search term must contain text")
+    query = q.strip() if q is not None else None
+    if limit is None and (query is not None or offset is not None):
+        limit = 25
+    async with get_pool().acquire() as conn:
+        rows = await list_products(conn, category_id, query=query, limit=limit, offset=offset or 0)
     return [dict(r) for r in rows]
 
 

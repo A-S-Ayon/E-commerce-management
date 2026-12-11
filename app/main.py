@@ -11,6 +11,7 @@ from app.auth.routes import router as auth_router
 from app.cart.routes import router as cart_router
 from app.db import close_db_pool, init_db_pool
 from app.errors import invalid_request, unhandled_database_error
+from app.orders.returns import router as returns_router
 from app.orders.routes import router as orders_router
 from app.products.routes import categories_router, router as products_router
 from app.reviews.routes import router as reviews_router
@@ -54,6 +55,7 @@ app.include_router(products_router)
 app.include_router(cart_router)
 app.include_router(wallet_router)
 app.include_router(orders_router)
+app.include_router(returns_router)
 app.include_router(addresses_router)
 app.include_router(reviews_router)
 app.include_router(wishlist_router)

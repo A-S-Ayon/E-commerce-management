@@ -35,16 +35,30 @@ For a **fresh local database only**, set `LOCAL_SHOP_DB_PASSWORD` in your shell 
 docker run --rm -d --name shop-postgres -p 127.0.0.1:55432:5432 \
   -e POSTGRES_DB=shop -e POSTGRES_PASSWORD="$LOCAL_SHOP_DB_PASSWORD" postgres:16-bookworm
 docker exec shop-postgres pg_isready -U postgres -d shop
-docker exec -i shop-postgres psql -X -v ON_ERROR_STOP=1 -U postgres -d shop < schema.sql
-docker exec -i shop-postgres psql -X -v ON_ERROR_STOP=1 -U postgres -d shop < db/migrations/001_local_order_contract.sql
-uv run --locked uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Wait until `pg_isready` reports that the database accepts connections before loading the schema. Open [Swagger UI](http://127.0.0.1:8000/docs). The original repository schema predates the supplied Supabase export. The SQL delta incorporates the demonstrated commerce contract and is intended for the local bootstrap. An existing hosted schema needs its own version comparison before migration planning.
+Once it accepts connections, initialize the database and start the app.
+
+```sh
+(
+  set -e
+  for migration in schema.sql db/migrations/*.sql supabase/migrations/*.sql; do
+    docker exec -i shop-postgres psql -X -v ON_ERROR_STOP=1 -U postgres -d shop < "$migration"
+  done
+) && uv run --locked uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+Open [Swagger UI](http://127.0.0.1:8000/docs). The original repository schema predates the supplied Supabase export. The delta in `db/migrations` supplies that commerce baseline for local databases. Migrations in `supabase/migrations` upgrade the existing commerce schema. See the [Supabase release procedure](docs/supabase-release.md).
 
 ### Demo flow
 
 On the local instance, register and verify a customer with your configured email provider. Create a local administrator by assigning the `Admin` role to a verified synthetic account in your disposable database. Sign in as that administrator to create a product, set stock and credit the customer wallet. As the customer, add a shipping address and cart item, check out, open the invoice, and cancel the unshipped order to see its wallet and inventory restored. The integration suite exercises this core lifecycle without relying on email or AI service availability.
+
+### Catalog, checkout retries and returns
+
+- Search with `GET /products?q=caliper&limit=25&offset=0`. Supply `category_id` to combine search with filtering. Searches use literal, case-insensitive name matching. The result is an array in product ID order. Existing unpaginated catalog requests still work.
+- Generate an `Idempotency-Key` for each checkout attempt and keep it when retrying the same purchase after a timeout. A successful retry returns HTTP 201 with the original order ID and current order representation. Reusing the key with a different address returns 409. Older clients may omit the header.
+- Use an order line's `id` from order detail to request a full-line return with `POST /orders/{order_id}/returns`. Admins can list pending requests at `GET /orders/admin/returns` and approve or reject a request with `PATCH /orders/{order_id}/returns/{return_id}`. Approval credits the original wallet using the purchase price. Set `restock` only when the goods are back in saleable inventory.
 
 ## Tests and tooling
 
@@ -75,7 +89,7 @@ Use Python 3.13 and install the locked runtime dependencies with `uv sync --lock
 
 ## Remaining limitations
 
-- Local tests verify normal checkout, repeat cancellation and simultaneous checkout on one cart. Cart-edit and price races across checkout's SQL scans, durable idempotency and refund-to-payment linkage remain database design work.
+- Checkout retries require a client-supplied idempotency key. Return approvals are full-line wallet credits linked to the original order item and wallet transaction. Partial returns, exchanges, and external payment refunds are outside this workflow.
 - The existing recovery schema supports transactional single-use but still stores challenges without digests. Shared throttling and durable session revocation require a separate rollout.
 - Historical credential rotation, schema changes and checkpoint permissions require owner action. This branch does not write to legacy checkpoint tables. Existing grants and persisted chat records need independent review.
 - Live Render and Supabase behavior, including deployed role names and retrieval schema, require separate verification.
