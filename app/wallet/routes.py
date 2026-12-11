@@ -31,7 +31,7 @@ async def admin_credit_wallet(payload: CreditRequest, admin: dict = Depends(requ
     if payload.amount <= 0:
         raise HTTPException(400, "Amount must be positive")
     pool = get_pool()
-    async with pool.acquire() as conn:
+    async with pool.acquire() as conn, conn.transaction():
         wallet = await credit_wallet(conn, payload.user_id, payload.amount)
         if not wallet:
             raise HTTPException(404, "User wallet not found")

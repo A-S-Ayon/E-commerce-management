@@ -1,149 +1,126 @@
-from fastapi import APIRouter, HTTPException, status
-from app.db import get_pool
-from app.auth.schemas import SignupRequest, LoginRequest, TokenResponse
-from app.auth.security import hash_password, verify_password, create_access_token
-from app.auth.queries import get_user_by_email, create_user_with_wallet, get_customer_role_id
-from fastapi import Depends
-from app.auth.dependencies import get_current_user
+import logging
+from collections.abc import Awaitable, Callable
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from starlette.concurrency import run_in_threadpool
+
+from app.auth.dependencies import Principal, get_current_user
 from app.auth.queries import (
-    get_user_by_id, create_password_reset, get_valid_reset,
-    mark_reset_used, update_user_password,
+    create_password_reset,
+    create_user_with_wallet,
+    create_verification_code,
+    get_user_by_email,
+    reset_password_with_token,
+    verify_user_with_code,
 )
-from app.auth.schemas import ForgotPasswordRequest, ResetPasswordRequest
-from app.email.mailer import send_reset_email
+from app.auth.schemas import (
+    ForgotPasswordRequest,
+    LoginRequest,
+    ProfileResponse,
+    ResendCodeRequest,
+    ResetPasswordRequest,
+    SignupRequest,
+    TokenResponse,
+    VerifyEmailRequest,
+)
+from app.auth.security import create_access_token, hash_password, verify_password
 from app.config import settings
-from datetime import datetime, timezone
-
-from app.auth.queries import (
-    create_verification_code, get_valid_code, mark_code_used, mark_user_verified,
-)
-from app.auth.schemas import VerifyEmailRequest, ResendCodeRequest
-from app.email.mailer import send_verification_email
-from app.auth.queries import get_user_by_id
-
+from app.db import get_pool
+from app.email.mailer import send_reset_email, send_verification_email
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+logger = logging.getLogger(__name__)
 
 
+async def deliver(send: Callable[..., Awaitable[None]], email: str, content: str) -> None:
+    try:
+        await send(email, content)
+    except Exception as exc:
+        logger.warning("Account email delivery failed (%s)", type(exc).__name__)
 
 
-@router.get("/me")
-async def read_current_user(current_user: dict = Depends(get_current_user)):
-    pool = get_pool()
-    async with pool.acquire() as conn:
-        user = await get_user_by_id(conn, current_user["user_id"])
-    if not user:
-        raise HTTPException(404, "User not found")
+@router.get("/me", response_model=ProfileResponse)
+async def read_current_user(current_user: Principal = Depends(get_current_user)):
     return {
-        "id": str(user["id"]),
-        "name": user["name"],
-        "role_id": user["role_id"],
+        "id": current_user["user_id"],
+        "name": current_user["name"],
+        "role_id": current_user["role_id"],
     }
-
 
 
 @router.post("/forgot-password")
 async def forgot_password(payload: ForgotPasswordRequest):
-    pool = get_pool()
-    async with pool.acquire() as conn:
-        user = await get_user_by_email(conn, payload.email)
+    token = None
+    async with get_pool().acquire() as conn, conn.transaction():
+        user = await get_user_by_email(conn, payload.email, lock=True)
         if user:
             token = await create_password_reset(conn, user["id"])
-            reset_link = f"{settings.FRONTEND_RESET_URL}?token={token}"
-            await send_reset_email(user["email"], reset_link)
 
-    # Always return the same message whether or not the email exists —
-    # prevents leaking which emails are registered
+    if token is not None:
+        target = urlsplit(settings.FRONTEND_RESET_URL)
+        params = [(key, value) for key, value in parse_qsl(target.query) if key != "token"]
+        params.append(("token", token))
+        link = urlunsplit(target._replace(query=urlencode(params)))
+        await deliver(send_reset_email, user["email"], link)
     return {"message": "If that email is registered, a reset link has been sent."}
 
 
 @router.post("/reset-password")
 async def reset_password(payload: ResetPasswordRequest):
-    pool = get_pool()
-    async with pool.acquire() as conn:
-        reset = await get_valid_reset(conn, payload.token)
-
-        if not reset:
+    new_hash = await run_in_threadpool(hash_password, payload.new_password)
+    async with get_pool().acquire() as conn, conn.transaction():
+        if not await reset_password_with_token(conn, payload.token, new_hash):
             raise HTTPException(400, "Invalid or expired reset token")
-        if reset["used"]:
-            raise HTTPException(400, "This reset link has already been used")
-        if reset["expires_at"] < datetime.now(timezone.utc):
-            raise HTTPException(400, "This reset link has expired")
-
-        new_hash = hash_password(payload.new_password)
-        await update_user_password(conn, reset["user_id"], new_hash)
-        await mark_reset_used(conn, reset["id"])
-
     return {"message": "Password has been reset successfully"}
-
 
 
 @router.post("/signup")
 async def signup(payload: SignupRequest):
-    pool = get_pool()
-    async with pool.acquire() as conn:
-        existing = await get_user_by_email(conn, payload.email)
-        if existing:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Email already registered")
+    hashed = await run_in_threadpool(hash_password, payload.password)
+    async with get_pool().acquire() as conn, conn.transaction():
+        user_id = await create_user_with_wallet(conn, payload.name, payload.email, hashed)
+        if user_id is None:
+            raise HTTPException(400, "Email already registered")
+        code = await create_verification_code(conn, user_id)
 
-        role_id = await get_customer_role_id(conn)
-        hashed = hash_password(payload.password)
-        user = await create_user_with_wallet(conn, payload.name, payload.email, hashed, role_id)
-
-        code = await create_verification_code(conn, user["id"])
-
-    await send_verification_email(user["email"], code)
-
-    # No token issued yet — user must verify before logging in
+    await deliver(send_verification_email, payload.email, code)
     return {"message": "Signup successful. Check your email for a verification code."}
 
 
 @router.post("/verify-email", response_model=TokenResponse)
 async def verify_email(payload: VerifyEmailRequest):
-    pool = get_pool()
-    async with pool.acquire() as conn:
-        user = await get_user_by_email(conn, payload.email)
-        if not user:
+    async with get_pool().acquire() as conn, conn.transaction():
+        user = await get_user_by_email(conn, payload.email, lock=True)
+        if not user or user["is_verified"]:
             raise HTTPException(400, "Invalid email or code")
-
-        record = await get_valid_code(conn, user["id"], payload.code)
-        if not record:
+        if not await verify_user_with_code(conn, user["id"], payload.code):
             raise HTTPException(400, "Invalid email or code")
-        if record["used"]:
-            raise HTTPException(400, "This code has already been used")
-        if record["expires_at"] < datetime.now(timezone.utc):
-            raise HTTPException(400, "This code has expired")
-
-        await mark_code_used(conn, record["id"])
-        await mark_user_verified(conn, user["id"])
-
-    token = create_access_token(user["id"], user["role_id"])
+        token = create_access_token(user["id"], user["role_id"])
     return TokenResponse(access_token=token)
 
 
 @router.post("/resend-code")
 async def resend_code(payload: ResendCodeRequest):
-    pool = get_pool()
-    async with pool.acquire() as conn:
-        user = await get_user_by_email(conn, payload.email)
+    code = None
+    async with get_pool().acquire() as conn, conn.transaction():
+        user = await get_user_by_email(conn, payload.email, lock=True)
         if user and not user["is_verified"]:
             code = await create_verification_code(conn, user["id"])
-            await send_verification_email(user["email"], code)
 
+    if code is not None:
+        await deliver(send_verification_email, user["email"], code)
     return {"message": "If that email needs verification, a new code has been sent."}
 
 
 @router.post("/login", response_model=TokenResponse)
 async def login(payload: LoginRequest):
-    pool = get_pool()
-    async with pool.acquire() as conn:
+    async with get_pool().acquire() as conn:
         user = await get_user_by_email(conn, payload.email)
 
-    if not user or not verify_password(payload.password, user["password_hash"]):
+    stored_hash = user["password_hash"] if user else None
+    if not await run_in_threadpool(verify_password, payload.password, stored_hash):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid email or password")
-
     if not user["is_verified"]:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Please verify your email before logging in")
-
-    token = create_access_token(user["id"], user["role_id"])
-    return TokenResponse(access_token=token)
+    return TokenResponse(access_token=create_access_token(user["id"], user["role_id"]))

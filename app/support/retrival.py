@@ -1,86 +1,67 @@
-#  Retrieval helpers 
-from .ingest import co, supabase,chunk_text, embed_chunks, upsert_chunks
-import os
+import httpx
 
-def embed_query(query: str) -> list[float]:
-    """
-    Embed a user query.
-    NOTE: input_type must be "search_query" here, NOT "search_document".
-    Cohere trained the model to treat these differently; mixing them silently
-    degrades retrieval quality without any error.
-    """
-    response = co.embed(
-        texts           = [query],
-        model           = "embed-english-v3.0",
-        input_type      = "search_query",
-        embedding_types = ["float"]
-    )
-    return response.embeddings.float_[0]
+from app.config import Settings
+
+MAX_HITS = 5
+MAX_CONTEXT = 4000
 
 
-def vector_search(query_embedding: list[float], match_count: int = 5) -> list[dict]:
-    """
-    Call the match_documents RPC function in Supabase (pgvector similarity search).
-    Returns rows sorted by cosine similarity — order here is relevance, not chunk order.
-    """
-    result = supabase.rpc(
-        "match_documents",
-        {"query_embedding": query_embedding, "match_count": match_count}
-    ).execute()
-    return result.data
-
-
-def fetch_with_siblings(chunk_index: int, filename: str) -> str:
-    """
-    After a vector hit on chunk N, also pull chunk N-1 and N+1 from the same file.
-    This recovers context that may have been split across a chunk boundary.
-    The three chunks are returned as a single merged string, in order.
-    """
-    indices = [chunk_index - 1, chunk_index, chunk_index + 1]
-    result  = supabase.table("documents") \
-        .select("content, chunk_index") \
-        .eq("filename", filename) \
-        .in_("chunk_index", indices) \
-        .order("chunk_index") \
-        .execute()
-
-    return " ".join(row["content"] for row in result.data)
-
-
-def retrieve_context(query: str, match_count: int = 5) -> str:
-    """
-    Full retrieval pipeline:
-      1. Embed the query
-      2. Vector search → top-k hits
-      3. For each hit, fetch its siblings for fuller context
-      4. Deduplicate and join into one context string for the LLM
-    """
-    query_embedding = embed_query(query)
-    hits            = vector_search(query_embedding, match_count)
-
-    seen    = set()
-    context_parts = []
-
-    for hit in hits:
-        chunk_index = hit["chunk_index"]
-        filename    = hit["filename"]
-        key         = (filename, chunk_index)
-
-        if key in seen:
+def render_hits(data: object) -> str:
+    if not isinstance(data, list):
+        raise ValueError("Policy results must be a list")
+    passages = []
+    seen = set()
+    for hit in data[:MAX_HITS]:
+        if not isinstance(hit, dict) or not isinstance(hit.get("content"), str):
             continue
-        seen.add(key)
+        content = hit["content"].strip()[:MAX_CONTEXT]
+        if not content or content in seen:
+            continue
+        seen.add(content)
+        metadata = hit.get("metadata")
+        name = metadata.get("filename") if isinstance(metadata, dict) else None
+        if not isinstance(name, str):
+            name = hit.get("filename")
+        if isinstance(name, str) and name.strip():
+            title = " ".join(name.split())[:100]
+            content = f"Source: {title}\n{content}"
+        passages.append(content)
+    if data and not passages:
+        raise ValueError("Policy results contain no readable passages")
+    return "\n\n".join(passages)[:MAX_CONTEXT] or "No matching store policy was found."
 
-        # Mark siblings as seen too so we don't double-include them
-        seen.add((filename, chunk_index - 1))
-        seen.add((filename, chunk_index + 1))
 
-        passage = fetch_with_siblings(chunk_index, filename)
-        context_parts.append(f"[Source: {os.path.basename(filename)}, chunk {chunk_index}]\n{passage}")
+def make_retriever(settings: Settings):
+    if not settings.SUPPORT_RETRIEVAL_URL and not settings.SUPPORT_RETRIEVAL_KEY:
+        return None
+    key = settings.SUPPORT_RETRIEVAL_KEY
+    url = httpx.URL(settings.SUPPORT_RETRIEVAL_URL or "")
+    if url.scheme != "https" or not url.host or url.userinfo or url.query or url.fragment:
+        raise ValueError("Policy lookup requires an HTTPS project URL")
+    if not key or not key.get_secret_value().strip() or not settings.COHERE_API_KEY:
+        raise ValueError("Policy lookup requires separate retrieval and Cohere keys")
+    rpc_url = url.copy_with(path=url.path.rstrip("/") + "/rest/v1/rpc/match_documents")
 
-    return "\n\n---\n\n".join(context_parts)
+    async def retrieve(query: str) -> str:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            embedding = await client.post(
+                "https://api.cohere.com/v2/embed",
+                headers={"Authorization": f"Bearer {settings.COHERE_API_KEY.get_secret_value()}"},
+                json={
+                    "texts": [query],
+                    "model": "embed-english-v3.0",
+                    "input_type": "search_query",
+                    "embedding_types": ["float"],
+                },
+            )
+            embedding.raise_for_status()
+            vector = embedding.json()["embeddings"]["float"][0]
+            response = await client.post(
+                rpc_url,
+                headers={"apikey": key.get_secret_value()},
+                json={"query_embedding": vector, "match_count": MAX_HITS},
+            )
+            response.raise_for_status()
+        return render_hits(response.json())
 
-
-if __name__ == "__main__":
-    query = "Who is kim dokja?"
-    context = retrieve_context(query)
-    print(f"Retrieved context:\n{context}")
+    return retrieve

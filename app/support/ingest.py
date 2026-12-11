@@ -2,15 +2,8 @@ import os
 import cohere
 from supabase import create_client
 from dotenv import load_dotenv
-load_dotenv()
-SUPABASE_URL = os.environ.get("SUPABASE_URL")
-SUPABASE_SECRET_KEY = os.environ.get("SUPABASE_SECRET_KEY")
-COHERE_API_KEY = os.environ.get("COHERE_API_KEY")
-CHUNK_SIZE = 200   
-OVERLAP    = 40    
-
-supabase = create_client(SUPABASE_URL, SUPABASE_SECRET_KEY)
-co       = cohere.Client(COHERE_API_KEY)
+CHUNK_SIZE = 200
+OVERLAP = 40
 
 
 #  Ingestion 
@@ -36,7 +29,7 @@ def chunk_text(text: str, filename: str) -> list[dict]:
     return chunks
 
 
-def embed_chunks(chunks: list[dict]) -> list[dict]:
+def embed_chunks(co, chunks: list[dict]) -> list[dict]:
     """Generate Cohere float embeddings for every chunk (search_document mode)."""
     texts    = [c["content"] for c in chunks]
     response = co.embed(
@@ -50,7 +43,7 @@ def embed_chunks(chunks: list[dict]) -> list[dict]:
     return chunks
 
 
-def upsert_chunks(chunks: list[dict]):
+def insert_chunks(supabase, chunks: list[dict]):
     """
     Insert chunks into Supabase in batches of 50.
 
@@ -77,12 +70,13 @@ def upsert_chunks(chunks: list[dict]):
     for i in range(0, len(rows), batch_size):
         batch = rows[i : i + batch_size]
         supabase.table("documents").insert(batch).execute()
-        print(f"Upserted chunks {i} → {i + len(batch) - 1}")
+        print(f"Inserted chunks {i} → {i + len(batch) - 1}")
 
-
-import glob
 
 def ingest_file(filepath: str):
+    load_dotenv()
+    supabase = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SECRET_KEY"])
+    co = cohere.Client(os.environ["COHERE_API_KEY"], timeout=10)
     filename = os.path.basename(filepath)
     with open(filepath, "r", encoding="utf-8") as f:
         text = f.read()
@@ -92,10 +86,10 @@ def ingest_file(filepath: str):
     print(f"  -> {len(chunks)} chunks")
 
     print(f"Embedding {filename}...")
-    chunks = embed_chunks(chunks)
+    chunks = embed_chunks(co, chunks)
 
-    print(f"Upserting {filename}...")
-    upsert_chunks(chunks)
+    print(f"Inserting {filename}...")
+    insert_chunks(supabase, chunks)
     print(f"Done with {filename}\n")
 
 
