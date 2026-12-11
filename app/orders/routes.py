@@ -1,9 +1,13 @@
-from fastapi import APIRouter, Depends, HTTPException
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Header, HTTPException
 import asyncpg
 from app.db import get_pool
 from app.errors import database_error
 from app.auth.dependencies import get_current_user, is_admin, require_admin
-from app.orders.queries import run_checkout, get_order_with_items, list_user_orders
+from app.orders.queries import (
+    get_order_with_items, list_user_orders, lock_checkout_request, record_checkout_order, run_checkout,
+)
 from app.orders.schemas import OrderOut, OrderSummary
 from fastapi import Query
 from app.orders.queries import list_all_orders
@@ -89,10 +93,28 @@ async def download_invoice(order_id: int, current_user: dict = Depends(get_curre
 
 
 @router.post("/checkout", response_model=OrderOut, status_code=201)
-async def checkout(payload: CheckoutRequest, current_user: dict = Depends(get_current_user)):
+async def checkout(
+    payload: CheckoutRequest,
+    current_user: dict = Depends(get_current_user),
+    idempotency_key: Annotated[str | None, Header(
+        min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.:-]+$",
+    )] = None,
+):
+    user_id = current_user["user_id"]
     try:
         async with get_pool().acquire() as conn, conn.transaction():
-            order_id = await run_checkout(conn, current_user["user_id"], payload.address_id)
+            order_id = None
+            if idempotency_key is not None:
+                request = await lock_checkout_request(conn, user_id, idempotency_key, payload.address_id)
+                if request["address_id"] != payload.address_id:
+                    raise HTTPException(409, "Idempotency key already used for another checkout request")
+                order_id = request["order_id"]
+
+            if order_id is None:
+                order_id = await run_checkout(conn, user_id, payload.address_id)
+                if idempotency_key is not None:
+                    await record_checkout_order(conn, user_id, idempotency_key, order_id)
+
             order, items, invoice = await get_order_with_items(conn, order_id)
             return OrderOut.model_validate({
                 **dict(order),

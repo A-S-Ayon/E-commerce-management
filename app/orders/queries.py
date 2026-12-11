@@ -2,9 +2,42 @@ import asyncpg
 
 async def run_checkout(conn: asyncpg.Connection, user_id: str, address_id: int) -> int:
     row = await conn.fetchrow(
-        "SELECT checkout($1, $2) AS order_id", user_id, address_id
+        "SELECT public.checkout($1, $2) AS order_id", user_id, address_id
     )
     return row["order_id"]
+
+
+async def lock_checkout_request(
+    conn: asyncpg.Connection, user_id: str, key: str, address_id: int
+):
+    await conn.execute(
+        """
+        INSERT INTO public.shop_checkout_requests (user_id, idempotency_key, address_id)
+        VALUES ($1, $2, $3)
+        ON CONFLICT (user_id, idempotency_key) DO NOTHING
+        """,
+        user_id, key, address_id,
+    )
+    return await conn.fetchrow(
+        """
+        SELECT address_id, order_id FROM public.shop_checkout_requests
+        WHERE user_id = $1 AND idempotency_key = $2
+        FOR UPDATE
+        """,
+        user_id, key,
+    )
+
+
+async def record_checkout_order(
+    conn: asyncpg.Connection, user_id: str, key: str, order_id: int
+):
+    await conn.execute(
+        """
+        UPDATE public.shop_checkout_requests SET order_id = $3
+        WHERE user_id = $1 AND idempotency_key = $2
+        """,
+        user_id, key, order_id,
+    )
 
 
 async def get_order_with_items(conn: asyncpg.Connection, order_id: int):
@@ -22,11 +55,11 @@ async def get_order_with_items(conn: asyncpg.Connection, order_id: int):
     )
     items = await conn.fetch(
         """
-        SELECT oi.product_id, p.name, oi.quantity, oi.unit_price,
+        SELECT oi.id, oi.product_id, p.name, oi.quantity, oi.unit_price,
                (oi.unit_price * oi.quantity) AS line_total
         FROM shop_order_items oi
         JOIN shop_products p ON p.id = oi.product_id
-        WHERE oi.order_id = $1
+        WHERE oi.order_id = $1 ORDER BY oi.id
         """,
         order_id,
     )

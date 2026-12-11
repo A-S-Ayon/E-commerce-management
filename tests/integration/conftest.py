@@ -34,7 +34,21 @@ def postgres_dsn():
                 time.sleep(0.2)
         else:
             pytest.fail("Disposable PostgreSQL did not become ready")
-        scripts = [ROOT / "schema.sql", *sorted((ROOT / "db/migrations").glob("*.sql"))]
+        with psycopg.connect(dsn) as conn:
+            conn.execute("""
+                CREATE ROLE anon NOLOGIN;
+                CREATE ROLE authenticated NOLOGIN;
+                CREATE ROLE service_role NOLOGIN;
+                ALTER DEFAULT PRIVILEGES IN SCHEMA public
+                    GRANT ALL ON TABLES TO anon, authenticated, service_role;
+                ALTER DEFAULT PRIVILEGES IN SCHEMA public
+                    GRANT ALL ON SEQUENCES TO anon, authenticated, service_role;
+                """)
+        scripts = [
+            ROOT / "schema.sql",
+            *sorted((ROOT / "db/migrations").glob("*.sql")),
+            *sorted((ROOT / "supabase/migrations").glob("*.sql")),
+        ]
         for path in scripts:
             docker("exec", "-i", container, "psql", "-X", "-v", "ON_ERROR_STOP=1",
                    "-U", "postgres", script=path.read_text())
