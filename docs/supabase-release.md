@@ -2,6 +2,12 @@
 
 The connected Supabase project uses repository root `.` and treats `feature_1` as its production GitHub branch. With **Deploy to production** enabled, merging files under `supabase/migrations` into `feature_1` can apply them to the live database. GitHub Actions previews the changes using disposable PostgreSQL. It does not require project credentials. Hosted Supabase preview branches are optional.
 
+## Restored migration history
+
+The nine versions from `20260704051628` through `20261108172810` match the applied ledger in the supplied project metadata. The files preserve the original SQL from the migration export, including catalog updates and the `student_life` schema. A linked deployment with the same ledger should skip these versions. They depend on earlier hosted state and are excluded from the fresh shop setup. Use the [README](../README.md#local-setup) for a clean shop database.
+
+The supplied ledger showed all three shop upgrades below as pending. Recheck the live ledger before merging this history reconciliation. If automatic production delivery is enabled, the merge can release all three pending upgrades in version order.
+
 ## Migration order for an existing shop
 
 Use only pending versions in `supabase/migrations/`. Never replay applied versions, the reference export `schema.sql`, or the local baseline in `db/migrations/` on a hosted project.
@@ -33,4 +39,4 @@ Keep schema changes additive wherever possible. If app behavior regresses, retur
 
 - The stored idempotency key belongs to an authenticated user and one address. The same key returns the same order ID, even if the cart has since changed. The order response reflects the order's current status.
 - A return is one full purchased line on a paid, delivered order. Only an administrator can approve or reject it. Approved refunds are linked to the original line and exactly one wallet credit. The original payment remains a record of the purchase.
-- Production migrations contain no seed rows. Seed data and fixture roles are created locally for preview.
+- The three pending shop upgrades add no seed rows. The restored history contains previously applied catalog updates. The shop preview creates fixture data and roles locally.

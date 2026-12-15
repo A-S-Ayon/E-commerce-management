@@ -1,0 +1,11 @@
+ALTER TABLE products RENAME TO shop_products;
+ALTER TABLE categories RENAME TO shop_categories;
+ALTER TABLE inventory RENAME TO shop_inventory;
+ALTER TABLE orders RENAME TO shop_orders;
+ALTER TABLE order_items RENAME TO shop_order_items;
+ALTER TABLE payments RENAME TO shop_payments;
+ALTER TABLE invoices RENAME TO shop_invoices;
+ALTER TABLE audit_logs RENAME TO shop_audit_logs;
+ALTER TABLE wallet_transactions RENAME TO shop_wallet_transactions;
+ALTER TABLE wallets RENAME TO shop_wallets;
+ALTER TABLE cart_items RENAME TO shop_cart_items;
