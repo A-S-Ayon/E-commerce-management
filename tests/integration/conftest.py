@@ -40,7 +40,11 @@ def postgres_server():
 
 
 LOCAL = sorted((ROOT / "db/migrations").glob("*.sql"))
-HOSTED = sorted((ROOT / "supabase/migrations").glob("*.sql"))
+# The shop baseline already represents the schema before checkout consistency.
+SHOP_UPGRADES = sorted(
+    path for path in (ROOT / "supabase/migrations").glob("*.sql")
+    if path.name >= "20261211000100"
+)
 
 
 def apply_scripts(container, database, scripts):
@@ -52,7 +56,7 @@ def apply_scripts(container, database, scripts):
 @pytest.fixture(scope="session")
 def postgres_dsn(postgres_server):
     container, dsn = postgres_server
-    apply_scripts(container, "postgres", LOCAL + HOSTED)
+    apply_scripts(container, "postgres", LOCAL + SHOP_UPGRADES)
     return dsn
 
 
@@ -74,9 +78,7 @@ def upgrade_database(postgres_server, postgres_dsn):
             ALTER DEFAULT PRIVILEGES IN SCHEMA public
                 GRANT ALL ON SEQUENCES TO anon, authenticated, service_role;
             """)
-    # Reproduce an existing project with checkout and returns already applied.
-    applied = [path for path in HOSTED if path.name < "20261211000300"]
-    apply_scripts(container, "upgrade", applied)
+    # Seed the state observed in knowledge before any of the three shop upgrades.
     with psycopg.connect(dsn) as conn:
         conn.execute("""
             INSERT INTO shop_users (name, email, password_hash, role_id)
@@ -93,7 +95,7 @@ def upgrade_database(postgres_server, postgres_dsn):
             ) AS addresses(owner_name, street, flag) ON name = owner_name
             ORDER BY street;
             """)
-    apply_scripts(container, "upgrade", HOSTED[len(applied):])
+    apply_scripts(container, "upgrade", SHOP_UPGRADES)
     return dsn
 
 

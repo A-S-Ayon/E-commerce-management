@@ -1,0 +1,12 @@
+CREATE ROLE shop_support_checkpoint NOLOGIN NOINHERIT;
+GRANT USAGE ON SCHEMA private TO shop_support_checkpoint;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA private TO shop_support_checkpoint;
+ALTER DEFAULT PRIVILEGES IN SCHEMA private GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO shop_support_checkpoint;
+ALTER TABLE private.checkpoint_migrations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE private.checkpoints ENABLE ROW LEVEL SECURITY;
+ALTER TABLE private.checkpoint_blobs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE private.checkpoint_writes ENABLE ROW LEVEL SECURITY;
+CREATE POLICY shop_support_checkpoint_access ON private.checkpoint_migrations FOR ALL TO shop_support_checkpoint USING (true) WITH CHECK (true);
+CREATE POLICY shop_support_checkpoint_access ON private.checkpoints FOR ALL TO shop_support_checkpoint USING (true) WITH CHECK (true);
+CREATE POLICY shop_support_checkpoint_access ON private.checkpoint_blobs FOR ALL TO shop_support_checkpoint USING (true) WITH CHECK (true);
+CREATE POLICY shop_support_checkpoint_access ON private.checkpoint_writes FOR ALL TO shop_support_checkpoint USING (true) WITH CHECK (true);

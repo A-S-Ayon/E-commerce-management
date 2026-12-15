@@ -1,0 +1,1 @@
+GRANT CREATE ON SCHEMA private TO shop_support_checkpoint;

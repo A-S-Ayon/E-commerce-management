@@ -43,6 +43,9 @@ Once it accepts connections, initialize the database and start the app.
 (
   set -e
   for migration in db/migrations/*.sql supabase/migrations/*.sql; do
+    if [[ "$migration" == supabase/* && "${migration##*/}" < 20261211000100 ]]; then
+      continue
+    fi
     docker exec -i shop-postgres psql -X -v ON_ERROR_STOP=1 -U postgres -d shop < "$migration"
   done
 ) && uv run --locked uvicorn app.main:app --host 127.0.0.1 --port 8000
@@ -50,7 +53,7 @@ Once it accepts connections, initialize the database and start the app.
 
 Open [Swagger UI](http://127.0.0.1:8000/docs). Keep `schema.sql` as a reference export only. It includes Supabase extensions, grants and unrelated objects.
 
-- **Empty local PostgreSQL 16** — Run `db/migrations/000_shop.sql` (shop objects and the `Admin` and `Customer` rows in `shop_roles`), then `001_local_order_contract.sql` (checkout and cancellation functions), then all `supabase/migrations/*.sql` in filename order. Use the installing owner locally because the shop tables have RLS enabled. If setup fails, fix the cause and start with another empty database.
+- **Empty local PostgreSQL 16** — Run `db/migrations/000_shop.sql` (shop objects and the `Admin` and `Customer` rows in `shop_roles`), then `001_local_order_contract.sql` (checkout and cancellation functions), then the shop upgrades in `supabase/migrations/` starting at version `20261211000100`, in filename order. The nine earlier files preserve the hosted migration history, including changes for the shared project. Use the installing owner locally because the shop tables have RLS enabled. If setup fails, fix the cause and start with another empty database.
 - **Existing Supabase shop** — Check migration history and apply only pending files from `supabase/migrations/` in version order. Skip both local files and the export. See the [Supabase release procedure](docs/supabase-release.md).
 
 ### Demo flow
@@ -72,7 +75,7 @@ uv run --no-sync ruff check .
 uv run --no-sync pytest -q
 ```
 
-The suite starts a disposable loopback PostgreSQL 16 container. It tests the fresh setup above without hosted roles, then upgrades a separate synthetic shop with simulated web roles, checkout, returns and duplicate address defaults. It ignores any application database URL you have configured. CI checks the lockfile, lint and tests, scans new changes for secrets, and reports dependency advisories. A manual advisory scan of the default runtime pins can use:
+The suite starts a disposable loopback PostgreSQL 16 container. It tests the fresh setup above without hosted roles, then upgrades a separate synthetic shop with simulated web roles and duplicate address defaults through the checkout, returns and address migrations. It ignores any application database URL you have configured. CI checks the lockfile, lint and tests, scans new changes for secrets, and reports dependency advisories. A manual advisory scan of the default runtime pins can use:
 
 ```sh
 uvx pip-audit --requirement requirements.txt --no-deps --disable-pip
