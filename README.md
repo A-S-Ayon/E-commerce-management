@@ -29,12 +29,12 @@ cp .env.example .env
 
 Choose a local PostgreSQL password and random JWT secret. Put their values in your local `.env`. Substitute the database password in `DATABASE_URL`, URL-encoding it if needed. Set the email values for real email delivery. The tests mock email.
 
-For a **fresh local database only**, set `LOCAL_SHOP_DB_PASSWORD` in your shell and start the container below. The checkout function and cancellation used by the app require the local migration after `schema.sql`.
+For a **fresh local database only**, set `LOCAL_SHOP_DB_PASSWORD` in your shell and start the container below. Use PostgreSQL 16 with `pg_trgm` available (included in this image).
 
 ```sh
 docker run --rm -d --name shop-postgres -p 127.0.0.1:55432:5432 \
   -e POSTGRES_DB=shop -e POSTGRES_PASSWORD="$LOCAL_SHOP_DB_PASSWORD" postgres:16-bookworm
-docker exec shop-postgres pg_isready -U postgres -d shop
+docker exec shop-postgres pg_isready -h 127.0.0.1 -U postgres -d shop
 ```
 
 Once it accepts connections, initialize the database and start the app.
@@ -42,13 +42,16 @@ Once it accepts connections, initialize the database and start the app.
 ```sh
 (
   set -e
-  for migration in schema.sql db/migrations/*.sql supabase/migrations/*.sql; do
+  for migration in db/migrations/*.sql supabase/migrations/*.sql; do
     docker exec -i shop-postgres psql -X -v ON_ERROR_STOP=1 -U postgres -d shop < "$migration"
   done
 ) && uv run --locked uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Open [Swagger UI](http://127.0.0.1:8000/docs). The original repository schema predates the supplied Supabase export. The delta in `db/migrations` supplies that commerce baseline for local databases. Migrations in `supabase/migrations` upgrade the existing commerce schema. See the [Supabase release procedure](docs/supabase-release.md).
+Open [Swagger UI](http://127.0.0.1:8000/docs). Keep `schema.sql` as a reference export only. It includes Supabase extensions, grants and unrelated objects.
+
+- **Empty local PostgreSQL 16** — Run `db/migrations/000_shop.sql` (shop objects and the `Admin` and `Customer` rows in `shop_roles`), then `001_local_order_contract.sql` (checkout and cancellation functions), then all `supabase/migrations/*.sql` in filename order. Use the installing owner locally because the shop tables have RLS enabled. If setup fails, fix the cause and start with another empty database.
+- **Existing Supabase shop** — Check migration history and apply only pending files from `supabase/migrations/` in version order. Skip both local files and the export. See the [Supabase release procedure](docs/supabase-release.md).
 
 ### Demo flow
 
@@ -69,7 +72,7 @@ uv run --no-sync ruff check .
 uv run --no-sync pytest -q
 ```
 
-The suite starts its own loopback PostgreSQL container with synthetic data and disposes of it. It ignores any application database URL you have configured. CI checks the lockfile, lint and tests, scans new changes for secrets, and reports dependency advisories. A manual advisory scan of the default runtime pins can use:
+The suite starts a disposable loopback PostgreSQL 16 container. It tests the fresh setup above without hosted roles, then upgrades a separate synthetic shop with simulated web roles, checkout, returns and duplicate address defaults. It ignores any application database URL you have configured. CI checks the lockfile, lint and tests, scans new changes for secrets, and reports dependency advisories. A manual advisory scan of the default runtime pins can use:
 
 ```sh
 uvx pip-audit --requirement requirements.txt --no-deps --disable-pip
