@@ -1,4 +1,4 @@
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException
 import asyncpg
@@ -38,7 +38,7 @@ async def my_orders(current_user: dict = Depends(get_current_user)):
 
 @router.get("/admin/all", response_model=list[AdminOrderOut])
 async def admin_list_orders(
-    status: str | None = Query(default=None),
+    status: Literal["Pending", "Paid", "Cancelled"] | None = Query(default=None),
     admin: dict = Depends(require_admin),
 ):
     pool = get_pool()

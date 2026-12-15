@@ -10,8 +10,11 @@ async def list_addresses(conn: asyncpg.Connection, user_id: str):
 async def create_address(conn: asyncpg.Connection, user_id: str, data: dict):
     async with conn.transaction():
         if data["is_default"]:
+            # An empty address book has no address row to lock. Wait on the
+            # customer first so the UPDATE sees the previous writer's commit.
+            await conn.execute("SELECT id FROM shop_users WHERE id = $1 FOR NO KEY UPDATE", user_id)
             await conn.execute(
-                "UPDATE shop_addresses SET is_default = FALSE WHERE user_id = $1",
+                "UPDATE shop_addresses SET is_default = FALSE WHERE user_id = $1 AND is_default",
                 user_id,
             )
         return await conn.fetchrow(

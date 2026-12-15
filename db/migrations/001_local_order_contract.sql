@@ -1,13 +1,5 @@
--- Local commerce delta from the supplied schema. Apply after schema.sql on a fresh database.
--- Review deployed schema and roles separately before planning any rollout.
+-- Local order functions for the shop baseline, before the hosted upgrades.
 BEGIN;
-
-ALTER TABLE public.shop_orders
-    ADD COLUMN customer_name varchar(150),
-    ADD COLUMN customer_email varchar(255),
-    ADD COLUMN cancelled_at timestamptz,
-    ADD COLUMN estimated_delivery_min date,
-    ADD COLUMN estimated_delivery_max date;
 
 CREATE OR REPLACE FUNCTION "public"."checkout"("p_user_id" "uuid", "p_address_id" integer) RETURNS integer
     LANGUAGE "plpgsql"
